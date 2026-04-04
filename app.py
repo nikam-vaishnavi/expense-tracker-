@@ -1,87 +1,56 @@
 import streamlit as st
-import pandas as pd
 import pickle
-from utils.helpers import load_data, save_data, calculate_summary
-import matplotlib.pyplot as plt
+import pandas as pd
+from utils.db import connect, create_tables
+from utils.auth import register_user, login_user
 
-st.set_page_config(page_title="Hostel Expense Manager", layout="wide")
+st.set_page_config(page_title="Expense Manager", layout="wide")
+create_tables()
 
-model = pickle.load(open("model/model.pkl", "rb"))
-vectorizer = pickle.load(open("model/vectorizer.pkl", "rb"))
+model = pickle.load(open("model/model.pkl","rb"))
+vectorizer = pickle.load(open("model/vectorizer.pkl","rb"))
 
-data = load_data()
+if "user" not in st.session_state:
+    st.session_state.user=None
 
-st.sidebar.title("🏠 Hostel Manager")
-page = st.sidebar.radio("Navigate", ["Dashboard", "Add Expense", "Analysis"])
-
-st.sidebar.header("💰 Budget")
-budget = st.sidebar.number_input("Monthly Budget (₹)", value=10000)
-
-if page == "Dashboard":
-    st.title("📊 Dashboard")
-    total = data["Amount"].sum() if not data.empty else 0
-    savings = budget - total
-
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Total Spending", f"₹{total:.2f}")
-    col2.metric("Budget", f"₹{budget}")
-    col3.metric("Savings", f"₹{savings:.2f}")
-
-    if savings < 0:
-        st.error("⚠️ You exceeded your budget!")
+if not st.session_state.user:
+    st.title("Login/Register")
+    choice=st.radio("Menu",["Login","Register"])
+    u=st.text_input("Username")
+    p=st.text_input("Password",type="password")
+    if choice=="Register":
+        if st.button("Register"):
+            register_user(u,p)
+            st.success("Registered")
     else:
-        st.success("✅ You're within budget!")
+        if st.button("Login"):
+            if login_user(u,p):
+                st.session_state.user=u
+                st.rerun()
+            else:
+                st.error("Invalid")
+else:
+    conn=connect()
+    st.sidebar.title(st.session_state.user)
+    page=st.sidebar.radio("Menu",["Dashboard","Add"])
 
-elif page == "Add Expense":
-    st.title("➕ Add New Expense")
+    df=pd.read_sql(f"SELECT * FROM expenses WHERE username='{st.session_state.user}'",conn)
 
-    with st.form("expense_form"):
-        date = st.date_input("Date")
-        description = st.text_input("Description")
-        amount = st.number_input("Amount", min_value=0.0)
+    if page=="Dashboard":
+        st.title("Dashboard")
+        if not df.empty:
+            st.metric("Total",df["amount"].sum())
+            st.bar_chart(df.groupby("category")["amount"].sum())
+        else:
+            st.info("No data")
 
-        submit = st.form_submit_button("Add Expense")
-
-        if submit and description:
-            X_vec = vectorizer.transform([description])
-            category = model.predict(X_vec)[0]
-
-            new_data = pd.DataFrame([{
-                "Date": date,
-                "Description": description,
-                "Amount": amount,
-                "Category": category
-            }])
-
-            data = pd.concat([data, new_data], ignore_index=True)
-            save_data(data)
-
-            st.success(f"✅ Expense added under '{category}' category")
-
-elif page == "Analysis":
-    st.title("📈 Expense Analysis")
-
-    if data.empty:
-        st.warning("No data available. Add some expenses first.")
     else:
-        summary = calculate_summary(data)
-
-        fig, ax = plt.subplots()
-        summary.plot(kind="pie", autopct="%1.1f%%", ax=ax)
-        ax.set_ylabel("")
-        st.pyplot(fig)
-
-        st.dataframe(data)
-
-        st.subheader("💡 Smart Advice")
-        total = data["Amount"].sum()
-
-        for cat, val in summary.items():
-            percent = (val / total) * 100
-
-            if percent > 40:
-                st.warning(f"⚠️ High spending on {cat}")
-            elif percent < 10:
-                st.info(f"💡 Low spending on {cat}")
-
-        st.success("Analysis complete!")
+        d=st.date_input("Date")
+        desc=st.text_input("Desc")
+        amt=st.number_input("Amount")
+        if st.button("Add"):
+            X=vectorizer.transform([desc])
+            cat=model.predict(X)[0]
+            conn.execute("INSERT INTO expenses VALUES (?,?,?,?,?)",(st.session_state.user,str(d),desc,amt,cat))
+            conn.commit()
+            st.success("Added")
