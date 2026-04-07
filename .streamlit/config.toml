@@ -1,0 +1,14 @@
+[theme]
+base="dark"
+primaryColor="#6C63FF"
+backgroundColor="#0a0a12"
+secondaryBackgroundColor="#13131f"
+textColor="#e2e2ef"
+font="sans serif"
+
+[server]
+headless = true
+port = 8501
+
+[browser]
+gatherUsageStats = false
